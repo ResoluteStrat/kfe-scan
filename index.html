@@ -48,7 +48,7 @@
 </head>
 <body>
 <main>
-  <h1>KFE Scan <span class="small">(test page v4)</span></h1>
+  <h1>KFE Scan <span class="small">(test page v4.1)</span></h1>
 
   <section id="pinCard" class="card">
     <label for="pin">Your PIN</label>
@@ -199,9 +199,21 @@ function audioOn() {
   try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}   // iPhone: sound even on silent (iOS 17+)
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume && actx.resume(); } catch (e) {}
 }
+/** v4.1: camera shutter for SNAP: two short bursts of filtered noise ("click-clack"). */
+function shutter() {
+  const t = actx.currentTime;
+  for (const [at, dur, freq, vol] of [[0, .022, 3800, .9], [.075, .045, 2200, .7]]) {
+    const n = Math.floor(actx.sampleRate * dur), buf = actx.createBuffer(1, n, actx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
+    const src = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
+    src.buffer = buf; f.type = "bandpass"; f.frequency.value = freq; f.Q.value = .8; g.gain.value = vol;
+    src.connect(f); f.connect(g); g.connect(actx.destination); src.start(t + at);
+  }
+}
 function beep(kind) {
   try {
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (kind === "snap") { shutter(); if (navigator.vibrate) navigator.vibrate(30); return; }
     // buzz = save failed: three loud low pulses (v4)
     const plan = kind === "snap" ? [[2200, 0, .03]] : kind === "ok" ? [[1400, 0, .09]] : kind === "dup" ? [[1047, 0, .18], [784, .22, .32]]
       : kind === "buzz" ? [[180, 0, .28], [180, .4, .28], [180, .8, .28]] : [[300, 0, .25]];
