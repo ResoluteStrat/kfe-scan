@@ -30,6 +30,12 @@
   #log li.wait { color:var(--mute); }
   #log li.ok { color:var(--ok); } #log li.bad { color:var(--bad); } #log li.dup { color:var(--dup); }
   .small { font-size:13px; color:var(--mute); }
+  button.snap { font-size:26px; padding:22px; letter-spacing:2px; }
+  #flashOv { position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity .15s; }
+  #flashOv.on { opacity:.7; transition:none; }
+  #retakes { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+  #retakes figure { margin:0; width:96px; font-size:12px; color:var(--bad); text-align:center; }
+  #retakes img { width:96px; height:72px; object-fit:cover; border-radius:6px; border:2px solid var(--bad); display:block; }
 </style>
 </head>
 <body>
@@ -45,9 +51,17 @@
 
   <section id="scanCard" class="card hide">
     <div class="who">Scanning as <b id="initials"></b> · <a href="#" id="changePin">change PIN</a></div>
-    <button id="scanBtn">Scan QR</button>
+    <button id="snapStart">Snap photos</button>
+    <button id="scanBtn" class="grey">Auto scan</button>
     <div id="live" class="hide" style="margin-top:10px">
-      <div id="vbox"><video id="video" playsinline muted></video></div>
+      <div id="vbox"><video id="video" playsinline muted></video><div id="flashOv"></div></div>
+      <button id="snapBtn" class="snap hide">SNAP</button>
+      <button id="endBtn" class="grey">End</button>
+    </div>
+    <p id="stats" class="small"></p>
+    <div id="retakeBox" class="hide">
+      <b>Retake these</b> <span class="small">(QR not read. Find the unit, snap it again, then tap the photo to clear it.)</span>
+      <div id="retakes"></div>
     </div>
     <p id="msg"></p>
     <p id="waiting" class="small"></p>
@@ -124,12 +138,12 @@ let actx = null;
 function beep(kind) {
   try {
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-    const plan = kind === "ok" ? [[1400, 0, .09]] : kind === "dup" ? [[700, 0, .08], [700, .14, .08]] : [[300, 0, .25]];
+    const plan = kind === "snap" ? [[2200, 0, .03]] : kind === "ok" ? [[1400, 0, .09]] : kind === "dup" ? [[700, 0, .08], [700, .14, .08]] : [[300, 0, .25]];
     for (const b of plan) {
       const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = b[0]; o.connect(g); g.connect(actx.destination);
       g.gain.value = .25; o.start(actx.currentTime + b[1]); o.stop(actx.currentTime + b[1] + b[2]);
     }
-    if (navigator.vibrate) navigator.vibrate(kind === "ok" ? 80 : 300);
+    if (navigator.vibrate) navigator.vibrate(kind === "snap" ? 30 : kind === "ok" ? 80 : 300);
   } catch (e) {}
 }
 let flashT = 0;
@@ -150,12 +164,16 @@ function logLine(kind, text, serial) {
 
 /* ---- live camera ---- */
 const live = { on: false, stream: null, busy: false, seen: {}, canvas: null };
-$("scanBtn").addEventListener("click", () => {
-  if (live.on) { stopLive(); return; }
+function begin(mode) {
+  if (live.on) stopLive();
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume && actx.resume(); } catch (e) {}
   call("checkPin");            // wakes Google's script up so the first save is quicker
+  live.mode = mode;
   startLive();
-});
+}
+$("scanBtn").addEventListener("click", () => begin("auto"));
+$("snapStart").addEventListener("click", () => begin("snap"));
+$("endBtn").addEventListener("click", () => stopLive());
 async function startLive() {
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { $("msg").textContent = "This browser has no camera access."; return; }
   loadZx();
@@ -166,18 +184,24 @@ async function startLive() {
     return;
   }
   live.on = true; $("video").srcObject = live.stream; await $("video").play().catch(() => {});
-  $("live").classList.remove("hide"); $("scanBtn").textContent = "Stop scanning"; $("scanBtn").classList.add("grey");
-  $("msg").textContent = "Point at the QR on the Bomba sticker. Hold still, about a hand's length away.";
-  setTimeout(tick, 400);
+  $("live").classList.remove("hide"); $("snapStart").classList.add("hide"); $("scanBtn").classList.add("hide");
+  $("snapBtn").classList.toggle("hide", live.mode !== "snap");
+  if (live.mode === "snap") {
+    $("msg").textContent = "Point at the QR on each sticker and tap SNAP. Keep going; the phone reads them in the background. Tap End when done.";
+  } else {
+    $("msg").textContent = "Point at the QR on the Bomba sticker. Hold still, about a hand's length away.";
+    setTimeout(tick, 400);
+  }
 }
 function stopLive() {
   live.on = false;
   if (live.stream) live.stream.getTracks().forEach((t) => t.stop());
-  live.stream = null; $("live").classList.add("hide"); $("scanBtn").textContent = "Scan QR"; $("scanBtn").classList.remove("grey");
+  live.stream = null; $("live").classList.add("hide"); $("snapStart").classList.remove("hide"); $("scanBtn").classList.remove("hide");
+  if (snap.total) $("msg").textContent = "Session ended. " + statsText();
 }
 let flip = 0;
 async function tick() {
-  if (!live.on) return;
+  if (!live.on || live.mode !== "auto") return;
   const v = $("video");
   if (live.busy || !v.videoWidth) { setTimeout(tick, 150); return; }
   live.busy = true;
@@ -219,16 +243,77 @@ async function onCode(text) {
   if (live.seen[text] && now - live.seen[text] < 5000) return;     // same code still in view
   live.seen[text] = now;
   if (codeKind(text) !== "bomba") { show("bad", "Not a Bomba sticker QR. Point at the QR on the Bomba sticker."); beep("bad"); return; }
-  const serial = serialOf(text), prev = seenToday()[serial];
+  if (addCode(text) === "ok") { show("ok", "✓ " + serialOf(text) + ". Next one."); beep("ok"); }
+}
+/** Queue one Bomba code for sending. Returns "ok" or "dup". */
+function addCode(text) {
+  const now = Date.now(), serial = serialOf(text), prev = seenToday()[serial];
   if (prev) {
     const t = new Date(prev), hm = ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2);
-    show("dup", serial + " already scanned at " + hm + ". Not added again."); beep("dup"); return;
+    show("dup", serial + " already scanned at " + hm + ". Not added again."); beep("dup");
+    logLine("dup", serial + " · already scanned at " + hm + ", not added again");
+    return "dup";
   }
   markSeen(serial);
   const q = loadQ(); q.push({ id: now + "-" + Math.random().toString(36).slice(2, 7), code: text, serial, at: now }); saveQ(q);
-  show("ok", "✓ " + serial + ". Next one."); beep("ok");
   logLine("wait", serial + " · sending…", serial);
   showWaiting(); pump();
+  return "ok";
+}
+
+/* ---- v3: snap mode. Each SNAP keeps one frame on the phone; a reader works through them one at a time.
+   Read ones are deleted at once (only the code is sent). Unread ones stay on the phone in "Retake these". */
+const snap = { total: 0, read: 0, retake: 0, todo: [], busy: false };
+function statsText() {
+  return "Snapped " + snap.total + " · read " + snap.read + " · to retake " + snap.retake + (snap.todo.length ? " · reading " + snap.todo.length : "");
+}
+function showStats() { $("stats").textContent = snap.total ? statsText() : ""; }
+$("snapBtn").addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  const v = $("video"); if (!live.on || !v.videoWidth) return;
+  const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext("2d").drawImage(v, 0, 0);
+  const at = Date.now();
+  c.toBlob((blob) => { if (blob) { snap.todo.push({ blob, at }); showStats(); readSnaps(); } }, "image/jpeg", 0.85);
+  snap.total++; showStats();
+  $("flashOv").classList.add("on"); setTimeout(() => $("flashOv").classList.remove("on"), 60);
+  beep("snap");
+});
+async function readSnaps() {
+  if (snap.busy) return;
+  snap.busy = true;
+  try {
+    while (snap.todo.length) {
+      const item = snap.todo.shift(); showStats();
+      let text = null;
+      try {
+        const zx = await loadZx();
+        if (zx) {
+          const bmp = await createImageBitmap(item.blob);
+          const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+          const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(bmp, 0, 0); if (bmp.close) bmp.close();
+          const img = g.getImageData(0, 0, c.width, c.height);
+          for (const bin of ["LocalAverage", "GlobalHistogram"]) {
+            const rs = await zx.readBarcodes(img, Object.assign({ binarizer: bin }, OPTS));
+            const hit = (rs || []).filter((r) => r.isValid && r.text && codeKind(r.text) === "bomba")[0];
+            if (hit) { text = hit.text; break; }
+          }
+        }
+      } catch (e) {}
+      if (text) { snap.read++; addCode(text); item.blob = null; }      // photo dropped: only the code goes to the sheet
+      else { snap.retake++; addRetake(item); beep("bad"); show("bad", "That one didn't read. It's in Retake these."); }
+      showStats();
+    }
+  } finally { snap.busy = false; showStats(); }
+}
+function addRetake(item) {
+  const url = URL.createObjectURL(item.blob), t = new Date(item.at);
+  const f = document.createElement("figure");
+  f.innerHTML = '<img alt="">' + '<figcaption></figcaption>';
+  f.querySelector("img").src = url;
+  f.querySelector("figcaption").textContent = ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2) + ":" + ("0" + t.getSeconds()).slice(-2);
+  f.addEventListener("click", () => { URL.revokeObjectURL(url); f.remove(); snap.retake = Math.max(0, snap.retake - 1); showStats(); $("retakeBox").classList.toggle("hide", !$("retakes").children.length); });
+  $("retakes").appendChild(f); $("retakeBox").classList.remove("hide");
 }
 
 let pumping = false, retryT = 0;
