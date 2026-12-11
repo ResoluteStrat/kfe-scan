@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="KFE Run">
+<title>KFE Today's run</title>
+<!-- Today's run (v1, 12 Dec 2026, by Claude Duet). Reads the KFE daily run board through its own
+     Google script (RUN_API below). Same PIN as the scan page. Writes only Loaners left and Done. -->
+<style>
+  :root { --ok:#1b7f3b; --bad:#b3261e; --warn:#a15c00; --ink:#1d1d1f; --mute:#666; --blue:#1f5fa8; --red:#c62828; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.4 -apple-system, system-ui, sans-serif; color:var(--ink); background:#f6f6f6; }
+  main { max-width:520px; margin:0 auto; padding:16px 16px 40px; }
+  .top { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+  h1 { font-size:22px; margin:4px 0 2px; }
+  .top a { font-size:15px; font-weight:600; color:var(--blue); text-decoration:none; white-space:nowrap; }
+  .who { color:var(--mute); font-size:14px; margin-bottom:10px; }
+  .who a { color:var(--mute); }
+  .card { background:#fff; border-radius:12px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  label { display:block; font-weight:600; margin-bottom:6px; }
+  input { width:100%; font-size:20px; padding:10px; border:1px solid #ccc; border-radius:8px; }
+  #pin { letter-spacing:4px; }
+  button { font:inherit; border:0; border-radius:10px; cursor:pointer; }
+  .big { width:100%; font-size:18px; font-weight:600; padding:14px; background:var(--red); color:#fff; margin-top:10px; }
+  .hide { display:none !important; }
+  .seg { display:flex; gap:6px; margin:6px 0 10px; }
+  .seg button { flex:1; background:#e4e4e4; color:#222; font-size:16px; font-weight:600; padding:11px 6px; }
+  .seg button.on { background:var(--blue); color:#fff; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+  .chips button { background:#e4e4e4; color:#222; font-size:15px; font-weight:600; padding:8px 14px; border-radius:20px; }
+  .chips button.on { background:#222; color:#fff; }
+  .sum { font-size:15px; color:#333; margin:0 0 10px; }
+  .sum b { font-size:17px; }
+  .stop { background:#fff; border-radius:14px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.1); border-left:6px solid #bbb; }
+  .stop.short { border-left-color:var(--bad); }
+  .stop.full { border-left-color:var(--ok); }
+  .stop.done { opacity:.6; border-left-color:var(--ok); }
+  .head { display:flex; gap:10px; align-items:flex-start; }
+  .num { flex:0 0 34px; height:34px; border-radius:50%; background:#222; color:#fff; font-weight:700; font-size:17px; display:flex; align-items:center; justify-content:center; }
+  .cust { font-size:19px; font-weight:700; line-height:1.25; word-break:break-word; }
+  .meta { font-size:14px; color:var(--mute); margin-top:2px; }
+  .tag { display:inline-block; background:#eef4fb; color:var(--blue); font-size:13px; font-weight:700; padding:2px 8px; border-radius:6px; margin-right:6px; }
+  .nums { display:flex; gap:8px; margin:12px 0 4px; }
+  .nums div { flex:1; background:#f3f3f3; border-radius:10px; padding:8px 4px; text-align:center; }
+  .nums b { display:block; font-size:24px; line-height:1.1; }
+  .nums span { font-size:12px; color:var(--mute); text-transform:uppercase; letter-spacing:.5px; }
+  .nums .bad b { color:var(--bad); } .nums .ok b { color:var(--ok); } .nums .warn b { color:var(--warn); }
+  .note { background:#fff8e1; border-radius:8px; padding:8px 10px; font-size:14px; margin-top:8px; }
+  .flag { color:var(--warn); font-size:14px; font-weight:600; margin-top:6px; }
+  .acts { display:flex; gap:8px; margin-top:10px; }
+  .acts button { flex:1; font-size:17px; font-weight:600; padding:13px 6px; }
+  .scanb { background:var(--red); color:#fff; }
+  .doneb { background:#e4e4e4; color:#222; }
+  .doneb.is { background:var(--ok); color:#fff; }
+  .loan { display:flex; align-items:center; gap:8px; margin-top:10px; font-size:15px; }
+  .loan input { flex:0 0 90px; font-size:18px; padding:7px; text-align:center; }
+  .loan small { color:var(--mute); }
+  #msg { font-weight:600; min-height:1.4em; }
+  #msg.bad { color:var(--bad); }
+  .empty { text-align:center; color:var(--mute); padding:24px 8px; }
+  .small { font-size:13px; color:var(--mute); }
+</style>
+</head>
+<body>
+<main>
+  <div class="top"><h1>Today's run</h1><a href="./">Scan page &rsaquo;</a></div>
+
+  <section id="setupCard" class="card hide">
+    <b>Not connected yet.</b>
+    <p class="small">The run screen is waiting for the office to finish setting it up. You can still scan on the scan page.</p>
+  </section>
+
+  <section id="pinCard" class="card hide">
+    <label for="pin">Your PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8">
+    <button id="pinBtn" class="big">Start</button>
+    <p id="pinMsg" class="small"></p>
+  </section>
+
+  <section id="runCard" class="hide">
+    <div class="who">Signed in as <b id="initials"></b> · <a href="#" id="changePin">change PIN</a> · <a href="#" id="refresh">refresh</a> <span id="at"></span></div>
+    <div class="seg"><button data-day="-1">Yesterday</button><button data-day="0" class="on">Today</button><button data-day="1">Tomorrow</button></div>
+    <div id="chips" class="chips"></div>
+    <p id="sum" class="sum"></p>
+    <p id="msg"></p>
+    <div id="stops"></div>
+  </section>
+</main>
+
+<script>
+/* Paste the run board script's web app address here once it is deployed (ends in /exec). */
+const RUN_API = "";
+const TZ = "Asia/Kuching";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/* Same rule as the scan page, so the project name matches what the scan page saves. */
+function cleanJob(s) { return String(s || "").toUpperCase().replace(/[^A-Z0-9 \-]/g, "").replace(/\s+/g, " ").trim().slice(0, 16); }
+
+async function call(fn, arg) {
+  const pin = localStorage.getItem("kfePin") || "";
+  let res;
+  try {
+    res = await fetch(RUN_API, { method: "POST", body: JSON.stringify({ fn, pin, arg: arg || {} }) });
+  } catch (e) { return { ok: false, error: "No signal, or Google could not be reached." }; }
+  try { return await res.json(); } catch (e) { return { ok: false, error: "Odd answer from Google (" + res.status + ")." }; }
+}
+
+/* ---- dates in Kuching time ---- */
+function ymd(offsetDays) {
+  const d = new Date(Date.now() + offsetDays * 86400000);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
+function niceDate(s) {
+  const [y, m, d] = s.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
+}
+
+/* ---- state ---- */
+let dayOffset = 0;
+let team = localStorage.getItem("kfeRunTeam") || "";
+let data = null;
+let loading = false;
+
+/* ---- PIN ---- */
+async function startWithPin(pin) {
+  $("pinMsg").textContent = "Checking…";
+  localStorage.setItem("kfePin", pin);
+  const r = await call("checkPin");
+  if (r.ok) {
+    localStorage.setItem("kfeInitials", (r.data && r.data.initials) || "");
+    $("pinMsg").textContent = "";
+    showRun();
+  } else {
+    localStorage.removeItem("kfePin");
+    $("pinMsg").textContent = r.error || "That didn't work.";
+  }
+}
+$("pinBtn").addEventListener("click", () => {
+  const p = $("pin").value.replace(/\D/g, "");
+  if (p.length < 4) { $("pinMsg").textContent = "PIN is 4 to 8 digits."; return; }
+  startWithPin(p);
+});
+$("changePin").addEventListener("click", (e) => {
+  e.preventDefault(); localStorage.removeItem("kfePin");
+  $("runCard").classList.add("hide"); $("pinCard").classList.remove("hide"); $("pin").value = "";
+});
+$("refresh").addEventListener("click", (e) => { e.preventDefault(); load(); });
+
+document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => {
+  dayOffset = Number(b.dataset.day);
+  document.querySelectorAll(".seg button").forEach((x) => x.classList.toggle("on", x === b));
+  data = null; render(); load();
+}));
+
+function showRun() {
+  $("pinCard").classList.add("hide"); $("runCard").classList.remove("hide");
+  $("initials").textContent = localStorage.getItem("kfeInitials") || "?";
+  load();
+}
+
+/* ---- load and draw ---- */
+async function load() {
+  if (loading) return;
+  loading = true;
+  $("msg").className = ""; $("msg").textContent = data ? "" : "Loading…";
+  const want = ymd(dayOffset);
+  const r = await call("getRun", { date: want });
+  loading = false;
+  if (want !== ymd(dayOffset)) return;           // day changed while loading
+  if (!r.ok) {
+    if (/PIN/i.test(r.error || "")) { localStorage.removeItem("kfePin"); $("runCard").classList.add("hide"); $("pinCard").classList.remove("hide"); }
+    $("msg").className = "bad"; $("msg").textContent = r.error || "Could not load the run.";
+    return;
+  }
+  data = r.data; $("msg").textContent = "";
+  $("at").textContent = data.at ? "· updated " + data.at : "";
+  const typing = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.act === "loan";
+  if (!typing) render();
+}
+
+function teamsIn(stops) { return [...new Set(stops.map((s) => s.team).filter(Boolean))]; }
+
+function render() {
+  const box = $("stops");
+  if (!data) { box.innerHTML = ""; $("sum").textContent = ""; $("chips").innerHTML = ""; return; }
+  const all = data.stops || [];
+  const teams = teamsIn(all);
+  if (team && !teams.includes(team)) team = "";
+  $("chips").innerHTML = teams.length > 1
+    ? ["", ...teams].map((t) => `<button data-team="${esc(t)}" class="${t === team ? "on" : ""}">${t ? esc(t) : "All teams"}</button>`).join("")
+    : "";
+  $("chips").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+    team = b.dataset.team; localStorage.setItem("kfeRunTeam", team); render();
+  }));
+
+  const stops = all.filter((s) => !team || s.team === team);
+  const done = stops.filter((s) => s.done).length;
+  const planned = stops.reduce((n, s) => n + (s.planned || 0), 0);
+  const scanned = stops.reduce((n, s) => n + (s.scanned || 0), 0);
+  $("sum").innerHTML = `<b>${esc(niceDate(data.date))}</b><br>${stops.length} stop${stops.length === 1 ? "" : "s"} · ${done} done` +
+    (planned ? ` · ${scanned} of ${planned} units scanned` : "");
+
+  if (!stops.length) {
+    box.innerHTML = `<div class="empty">No stops on the run for this day yet.<br>The office adds them the day before.</div>`;
+    return;
+  }
+  const order = [...stops.filter((s) => !s.done), ...stops.filter((s) => s.done)];
+  box.innerHTML = order.map(card).join("");
+  box.querySelectorAll("[data-act]").forEach((el) => {
+    const s = all.find((x) => x.row === Number(el.dataset.row));
+    if (el.dataset.act === "scan") el.addEventListener("click", () => goScan(s));
+    if (el.dataset.act === "done") el.addEventListener("click", () => setDone(s, !s.done, el));
+    if (el.dataset.act === "loan") el.addEventListener("change", () => setLoaners(s, el.value, el));
+  });
+}
+
+function card(s) {
+  const p = s.planned, n = s.scanned;
+  let cls = "stop", scanCls = "";
+  if (s.done) cls += " done";
+  else if (p && n != null && n >= p) { cls += " full"; scanCls = "ok"; }
+  else if (p && n != null && n > 0) { cls += " short"; scanCls = "bad"; }
+  const scanTxt = n == null ? "?" : n;
+  return `<div class="${cls}">
+    <div class="head"><div class="num">${esc(s.stop || "•")}</div>
+      <div><div class="cust">${esc(s.customer)}</div>
+      <div class="meta">${s.what ? `<span class="tag">${esc(s.what)}</span>` : ""}${s.job ? "Job / DO " + esc(s.job) : ""}${!team && s.team ? " · Team " + esc(s.team) : ""}</div></div></div>
+    <div class="nums"><div><b>${p || "–"}</b><span>Planned</span></div>
+      <div class="${scanCls}"><b>${scanTxt}</b><span>Scanned</span></div>
+      <div class="${s.flagged ? "warn" : ""}"><b>${s.flagged == null ? "?" : s.flagged}</b><span>Check / Hold</span></div></div>
+    ${s.flagged ? `<div class="flag">${s.flagged} unit${s.flagged === 1 ? "" : "s"} need a second look in the office.</div>` : ""}
+    ${s.notes ? `<div class="note">${esc(s.notes)}</div>` : ""}
+    <div class="loan">Loaners left <input data-act="loan" data-row="${s.row}" inputmode="numeric" maxlength="6" value="${esc(s.loaners)}"> <small id="ls${s.row}"></small></div>
+    <div class="acts"><button class="scanb" data-act="scan" data-row="${s.row}">Scan here</button>
+      <button class="doneb${s.done ? " is" : ""}" data-act="done" data-row="${s.row}">${s.done ? "Done ✓" : "Mark done"}</button></div>
+    ${s.done && s.doneBy ? `<div class="small" style="margin-top:6px">Done by ${esc(s.doneBy)}</div>` : ""}
+  </div>`;
+}
+
+/* Scan here: the scan page saves every scan under this stop's job number (or the customer's name). */
+function goScan(s) {
+  const proj = cleanJob(s.job || s.customer);
+  if (proj) localStorage.setItem("kfeJob", proj);
+  localStorage.setItem("kfeMode", /new/i.test(s.what || "") ? "new" : "renew");
+  location.href = "./";
+}
+
+async function setDone(s, done, btn) {
+  btn.disabled = true; btn.textContent = "Saving…";
+  const r = await call("setStop", { row: s.row, date: data.date, customer: s.customer, done });
+  btn.disabled = false;
+  if (!r.ok) { $("msg").className = "bad"; $("msg").textContent = r.error || "Not saved."; render(); return; }
+  s.done = done; s.doneBy = done ? (localStorage.getItem("kfeInitials") || "") + " just now" : "";
+  render(); load();
+}
+
+async function setLoaners(s, v, input) {
+  const note = $("ls" + s.row);
+  note.textContent = "saving…";
+  const r = await call("setStop", { row: s.row, date: data.date, customer: s.customer, loaners: String(v).trim() });
+  if (!r.ok) { note.textContent = ""; $("msg").className = "bad"; $("msg").textContent = r.error || "Not saved."; return; }
+  s.loaners = String(v).trim(); note.textContent = "saved";
+}
+
+/* Keep it fresh while the phone is open. */
+setInterval(() => { if (document.visibilityState === "visible" && !$("runCard").classList.contains("hide")) load(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !$("runCard").classList.contains("hide")) load(); });
+
+/* ---- start ---- */
+if (!RUN_API) {
+  $("setupCard").classList.remove("hide");
+} else if (localStorage.getItem("kfePin")) {
+  showRun();
+} else {
+  $("pinCard").classList.remove("hide");
+}
+</script>
+</body>
+</html>
