@@ -49,6 +49,7 @@
       <div id="vbox"><video id="video" playsinline muted></video></div>
     </div>
     <p id="msg"></p>
+    <p id="waiting" class="small"></p>
     <ul id="log"></ul>
   </section>
 
@@ -136,16 +137,22 @@ function show(kind, text) {
   $("msg").textContent = text; clearTimeout(flashT);
   flashT = setTimeout(() => v.classList.remove("ok", "dup", "bad"), 1500);
 }
-function logLine(kind, text) {
-  const li = document.createElement("li"); li.className = kind; li.textContent = new Date().toLocaleTimeString().slice(0, 5) + "  " + text;
-  $("log").prepend(li);
+function logLine(kind, text, serial) {
+  let li = serial ? $("log").querySelector('li[data-serial="' + serial + '"][data-sending]') : null;
+  if (li) { delete li.dataset.sending; } else { li = document.createElement("li"); $("log").prepend(li); }
+  if (serial && / · sending…$/.test(text)) li.dataset.sending = "1";
+  if (serial) li.dataset.serial = serial;
+  li.className = kind;
+  const t = new Date(), hm = ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2);
+  li.textContent = hm + "  " + text;
 }
 
 /* ---- live camera ---- */
-const live = { on: false, stream: null, busy: false, seen: {}, canvas: null, sending: false };
+const live = { on: false, stream: null, busy: false, seen: {}, canvas: null };
 $("scanBtn").addEventListener("click", () => {
   if (live.on) { stopLive(); return; }
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume && actx.resume(); } catch (e) {}
+  call("checkPin");            // wakes Google's script up so the first save is quicker
   startLive();
 });
 async function startLive() {
@@ -171,7 +178,7 @@ let flip = 0;
 async function tick() {
   if (!live.on) return;
   const v = $("video");
-  if (live.busy || live.sending || !v.videoWidth) { setTimeout(tick, 150); return; }
+  if (live.busy || !v.videoWidth) { setTimeout(tick, 150); return; }
   live.busy = true;
   try {
     const zx = await loadZx();
@@ -187,19 +194,65 @@ async function tick() {
     setTimeout(tick, hit ? 700 : 120);
   } catch (e) { live.busy = false; setTimeout(tick, 400); }
 }
+function serialOf(text) { return String(text).split(";")[0].trim().toUpperCase(); }
+
+/* ---- v2: beep at once, save in the background ----
+   Each code goes into a queue kept on the phone (it survives a reload or no signal),
+   and one sender sends them to Google one at a time while you scan the next. */
+const QKEY = "kfeQueue", SKEY = "kfeSeen";
+const loadQ = () => { try { return JSON.parse(localStorage.getItem(QKEY) || "[]"); } catch (e) { return []; } };
+const saveQ = (q) => localStorage.setItem(QKEY, JSON.stringify(q));
+function seenToday() {
+  let s = {}; try { s = JSON.parse(localStorage.getItem(SKEY) || "{}"); } catch (e) {}
+  const cut = Date.now() - 12 * 3600e3; for (const k in s) if (s[k] < cut) delete s[k];
+  return s;
+}
+function markSeen(serial) { const s = seenToday(); s[serial] = Date.now(); localStorage.setItem(SKEY, JSON.stringify(s)); }
+function showWaiting() {
+  const n = loadQ().length;
+  $("waiting").textContent = n ? n + " waiting to send" + (navigator.onLine === false ? " (no signal; they send when it's back)" : "…") : "All scans sent.";
+}
+
 async function onCode(text) {
   const now = Date.now();
   if (live.seen[text] && now - live.seen[text] < 5000) return;     // same code still in view
   live.seen[text] = now;
   if (codeKind(text) !== "bomba") { show("bad", "Not a Bomba sticker QR. Point at the QR on the Bomba sticker."); beep("bad"); return; }
-  live.sending = true; show("dup", "Saving…");
-  const r = await call("scan", { code: text });
-  live.sending = false;
-  const say = r.say || (r.ok ? "Saved" : "Not saved — " + (r.error || "unknown error"));
-  const kind = !r.ok ? "bad" : /^Already scanned/.test(say) ? "dup" : "ok";
-  show(kind, say); beep(kind); logLine(kind, say);
-  if (!r.ok && /PIN/.test(r.error || "")) { stopLive(); }
+  const serial = serialOf(text), prev = seenToday()[serial];
+  if (prev) {
+    const t = new Date(prev), hm = ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2);
+    show("dup", serial + " already scanned at " + hm + ". Not added again."); beep("dup"); return;
+  }
+  markSeen(serial);
+  const q = loadQ(); q.push({ id: now + "-" + Math.random().toString(36).slice(2, 7), code: text, serial, at: now }); saveQ(q);
+  show("ok", "✓ " + serial + ". Next one."); beep("ok");
+  logLine("ok", serial + " · sending…", serial);
+  showWaiting(); pump();
 }
+
+let pumping = false, retryT = 0;
+async function pump() {
+  if (pumping) return;
+  pumping = true; clearTimeout(retryT);
+  try {
+    while (true) {
+      const q = loadQ(); if (!q.length) break;
+      const item = q[0];
+      const r = await call("scan", { code: item.code });
+      if (!r.ok && /No signal|Odd answer/.test(r.error || "")) { retryT = setTimeout(pump, 10000); break; }   // keep it; try again in 10 s
+      saveQ(loadQ().filter((x) => x.id !== item.id));
+      const say = r.say || (r.ok ? "Saved" : "Not saved — " + (r.error || "unknown error"));
+      const kind = !r.ok ? "bad" : /^(Already scanned|HOLD)/.test(say) ? "dup" : "ok";
+      logLine(kind, say, item.serial);
+      if (!r.ok) beep("bad");
+      if (!r.ok && /PIN/.test(r.error || "")) { stopLive(); $("msg").textContent = say; break; }
+      showWaiting();
+    }
+  } finally { pumping = false; showWaiting(); }
+}
+window.addEventListener("online", pump);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pump(); });
+if (localStorage.getItem("kfePin")) { showWaiting(); pump(); }
 </script>
 </body>
 </html>
