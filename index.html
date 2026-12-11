@@ -48,7 +48,7 @@
 </head>
 <body>
 <main>
-  <h1>KFE Scan <span class="small">(test page v4.1)</span></h1>
+  <h1>KFE Scan <span class="small">(test page v4.2)</span></h1>
 
   <section id="pinCard" class="card">
     <label for="pin">Your PIN</label>
@@ -220,7 +220,7 @@ function beep(kind) {
     for (const b of plan) {
       const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = b[0]; o.connect(g); g.connect(actx.destination);
       if (kind === "buzz") o.type = "sawtooth"; else if (kind === "dup") o.type = "triangle";   // v4: rescan = ding-dong chime
-      g.gain.value = kind === "buzz" ? .6 : kind === "dup" ? .45 : .25; o.start(actx.currentTime + b[1]); o.stop(actx.currentTime + b[1] + b[2]);
+      g.gain.value = kind === "buzz" ? .36 : kind === "dup" ? .45 : .25; o.start(actx.currentTime + b[1]); o.stop(actx.currentTime + b[1] + b[2]);
     }
     if (navigator.vibrate) navigator.vibrate(kind === "snap" ? 30 : kind === "ok" ? 80 : kind === "buzz" ? [300, 120, 300, 120, 300] : kind === "dup" ? [90, 70, 90] : 300);
   } catch (e) {}
