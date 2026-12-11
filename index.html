@@ -27,6 +27,7 @@
   #msg { font-size:17px; font-weight:600; min-height:2.8em; margin:10px 0 0; }
   #log { list-style:none; padding:0; margin:0; font-size:14px; }
   #log li { padding:8px 0; border-bottom:1px solid #eee; }
+  #log li.wait { color:var(--mute); }
   #log li.ok { color:var(--ok); } #log li.bad { color:var(--bad); } #log li.dup { color:var(--dup); }
   .small { font-size:13px; color:var(--mute); }
 </style>
@@ -226,7 +227,7 @@ async function onCode(text) {
   markSeen(serial);
   const q = loadQ(); q.push({ id: now + "-" + Math.random().toString(36).slice(2, 7), code: text, serial, at: now }); saveQ(q);
   show("ok", "✓ " + serial + ". Next one."); beep("ok");
-  logLine("ok", serial + " · sending…", serial);
+  logLine("wait", serial + " · sending…", serial);
   showWaiting(); pump();
 }
 
