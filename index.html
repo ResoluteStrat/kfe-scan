@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="KFE Scan">
+<title>KFE Scan (test)</title>
+<style>
+  :root { --ok:#1b7f3b; --bad:#b3261e; --dup:#8a5a00; --ink:#1d1d1f; --mute:#666; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.4 -apple-system, system-ui, sans-serif; color:var(--ink); background:#f6f6f6; }
+  main { max-width:520px; margin:0 auto; padding:16px; }
+  h1 { font-size:20px; margin:4px 0 12px; }
+  .card { background:#fff; border-radius:12px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  label { display:block; font-weight:600; margin-bottom:6px; }
+  input { width:100%; font-size:20px; padding:10px; border:1px solid #ccc; border-radius:8px; letter-spacing:4px; }
+  button { width:100%; font-size:18px; font-weight:600; padding:14px; border:0; border-radius:10px; background:#c62828; color:#fff; margin-top:10px; }
+  button.grey { background:#555; }
+  .hide { display:none; }
+  .who { color:var(--mute); font-size:14px; }
+  #vbox { position:relative; border-radius:12px; overflow:hidden; background:#000; border:6px solid transparent; }
+  #vbox.ok { border-color:var(--ok); } #vbox.dup { border-color:var(--dup); } #vbox.bad { border-color:var(--bad); }
+  video { width:100%; display:block; }
+  #msg { font-size:17px; font-weight:600; min-height:2.8em; margin:10px 0 0; }
+  #log { list-style:none; padding:0; margin:0; font-size:14px; }
+  #log li { padding:8px 0; border-bottom:1px solid #eee; }
+  #log li.ok { color:var(--ok); } #log li.bad { color:var(--bad); } #log li.dup { color:var(--dup); }
+  .small { font-size:13px; color:var(--mute); }
+</style>
+</head>
+<body>
+<main>
+  <h1>KFE Scan <span class="small">(test page)</span></h1>
+
+  <section id="pinCard" class="card">
+    <label for="pin">Your PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8">
+    <button id="pinBtn">Start</button>
+    <p id="pinMsg" class="small"></p>
+  </section>
+
+  <section id="scanCard" class="card hide">
+    <div class="who">Scanning as <b id="initials"></b> · <a href="#" id="changePin">change PIN</a></div>
+    <button id="scanBtn">Scan QR</button>
+    <div id="live" class="hide" style="margin-top:10px">
+      <div id="vbox"><video id="video" playsinline muted></video></div>
+    </div>
+    <p id="msg"></p>
+    <ul id="log"></ul>
+  </section>
+
+  <p class="small">Each scan saves to the KFE TEST scan sheet with your initials. Nothing saves without a PIN.</p>
+</main>
+
+<script type="module">
+const EXEC = "https://script.google.com/macros/s/AKfycbxBib9hwaE9vxo2I4Tw6-VeY3kgAV4iao7qzT7mYUxCfO6DS9QO6ydwMFOmjCrSDbog/exec";
+const ZX_URL = "https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.8/dist/es/reader/index.js";
+const $ = (id) => document.getElementById(id);
+
+/* ---- talk to the scan app (same PIN check as every other route) ---- */
+async function call(fn, arg) {
+  const pin = localStorage.getItem("kfePin") || "";
+  let res;
+  try {
+    // text/plain keeps this a "simple" request, so the browser sends it straight to Google with no pre-check
+    res = await fetch(EXEC, { method: "POST", body: JSON.stringify({ fn, pin, arg: arg || {} }) });
+  } catch (e) {
+    return { ok: false, error: "No signal, or Google could not be reached. Not saved." };
+  }
+  try { return await res.json(); } catch (e) { return { ok: false, error: "Odd answer from Google (" + res.status + "). Not saved." }; }
+}
+
+/* ---- PIN ---- */
+async function startWithPin(pin) {
+  $("pinMsg").textContent = "Checking…";
+  localStorage.setItem("kfePin", pin);
+  const r = await call("checkPin");
+  if (r.ok) {
+    localStorage.setItem("kfeInitials", r.data.initials || "");
+    $("initials").textContent = r.data.initials || "?";
+    $("pinCard").classList.add("hide"); $("scanCard").classList.remove("hide");
+    $("pinMsg").textContent = "";
+  } else {
+    localStorage.removeItem("kfePin");
+    $("pinMsg").textContent = r.error || "That didn't work.";
+  }
+}
+$("pinBtn").addEventListener("click", () => {
+  const p = $("pin").value.replace(/\D/g, "");
+  if (p.length < 4) { $("pinMsg").textContent = "PIN is 4 to 8 digits."; return; }
+  startWithPin(p);
+});
+$("changePin").addEventListener("click", (e) => {
+  e.preventDefault(); stopLive(); localStorage.removeItem("kfePin");
+  $("scanCard").classList.add("hide"); $("pinCard").classList.remove("hide"); $("pin").value = "";
+});
+if (localStorage.getItem("kfePin")) {
+  $("initials").textContent = localStorage.getItem("kfeInitials") || "?";
+  $("pinCard").classList.add("hide"); $("scanCard").classList.remove("hide");
+}
+
+/* ---- QR reader (zxing-cpp in WebAssembly, same library as the Google page) ---- */
+let zxP = null;
+function loadZx() {
+  if (!zxP) zxP = import(ZX_URL).then(async (m) => { await m.prepareZXingModule({ fireImmediately: true }); return m; })
+    .catch(() => { zxP = null; return null; });
+  return zxP;
+}
+const OPTS = { formats: ["QRCode", "DataMatrix", "Code128", "Code39"], tryHarder: true, maxNumberOfSymbols: 2 };
+const SER = /^[A-Z]{2}(0[1-9]|1[0-2])(19|20)\d{2}[A-Z]\d{4,7}$/;
+function codeKind(t) {
+  t = String(t || "").trim(); const p = t.split(";");
+  if (p.length >= 2 && SER.test(p[0].trim().toUpperCase()) && /^\d{4}-\d{2}-\d{2}/.test(p[1].trim())) return "bomba";
+  return SER.test(t.toUpperCase().replace(/[^A-Z0-9]/g, "")) ? "label" : "other";
+}
+
+/* ---- sound and colour ---- */
+let actx = null;
+function beep(kind) {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const plan = kind === "ok" ? [[1400, 0, .09]] : kind === "dup" ? [[700, 0, .08], [700, .14, .08]] : [[300, 0, .25]];
+    for (const b of plan) {
+      const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = b[0]; o.connect(g); g.connect(actx.destination);
+      g.gain.value = .25; o.start(actx.currentTime + b[1]); o.stop(actx.currentTime + b[1] + b[2]);
+    }
+    if (navigator.vibrate) navigator.vibrate(kind === "ok" ? 80 : 300);
+  } catch (e) {}
+}
+let flashT = 0;
+function show(kind, text) {
+  const v = $("vbox"); v.classList.remove("ok", "dup", "bad"); v.classList.add(kind);
+  $("msg").textContent = text; clearTimeout(flashT);
+  flashT = setTimeout(() => v.classList.remove("ok", "dup", "bad"), 1500);
+}
+function logLine(kind, text) {
+  const li = document.createElement("li"); li.className = kind; li.textContent = new Date().toLocaleTimeString().slice(0, 5) + "  " + text;
+  $("log").prepend(li);
+}
+
+/* ---- live camera ---- */
+const live = { on: false, stream: null, busy: false, seen: {}, canvas: null, sending: false };
+$("scanBtn").addEventListener("click", () => {
+  if (live.on) { stopLive(); return; }
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume && actx.resume(); } catch (e) {}
+  startLive();
+});
+async function startLive() {
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { $("msg").textContent = "This browser has no camera access."; return; }
+  loadZx();
+  try {
+    live.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  } catch (e) {
+    $("msg").textContent = "Camera blocked (" + (e && e.name || "error") + "). Allow the camera for this page in the phone's settings, then tap Scan QR again.";
+    return;
+  }
+  live.on = true; $("video").srcObject = live.stream; await $("video").play().catch(() => {});
+  $("live").classList.remove("hide"); $("scanBtn").textContent = "Stop scanning"; $("scanBtn").classList.add("grey");
+  $("msg").textContent = "Point at the QR on the Bomba sticker. Hold still, about a hand's length away.";
+  setTimeout(tick, 400);
+}
+function stopLive() {
+  live.on = false;
+  if (live.stream) live.stream.getTracks().forEach((t) => t.stop());
+  live.stream = null; $("live").classList.add("hide"); $("scanBtn").textContent = "Scan QR"; $("scanBtn").classList.remove("grey");
+}
+let flip = 0;
+async function tick() {
+  if (!live.on) return;
+  const v = $("video");
+  if (live.busy || live.sending || !v.videoWidth) { setTimeout(tick, 150); return; }
+  live.busy = true;
+  try {
+    const zx = await loadZx();
+    if (!zx) { $("msg").textContent = "QR reader didn't load. Check the signal and tap Scan QR again."; live.busy = false; stopLive(); return; }
+    const c = live.canvas || (live.canvas = document.createElement("canvas"));
+    const w = v.videoWidth, h = v.videoHeight, cx = Math.round(w * .1), cy = Math.round(h * .1);
+    c.width = w - 2 * cx; c.height = h - 2 * cy;
+    const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(v, cx, cy, c.width, c.height, 0, 0, c.width, c.height);
+    const rs = await zx.readBarcodes(g.getImageData(0, 0, c.width, c.height), Object.assign({ binarizer: (flip++ % 2) ? "GlobalHistogram" : "LocalAverage" }, OPTS));
+    const hit = (rs || []).filter((r) => r.isValid && r.text).sort((a, b) => (codeKind(b.text) === "bomba") - (codeKind(a.text) === "bomba"))[0];
+    live.busy = false;
+    if (hit) await onCode(hit.text);
+    setTimeout(tick, hit ? 700 : 120);
+  } catch (e) { live.busy = false; setTimeout(tick, 400); }
+}
+async function onCode(text) {
+  const now = Date.now();
+  if (live.seen[text] && now - live.seen[text] < 5000) return;     // same code still in view
+  live.seen[text] = now;
+  if (codeKind(text) !== "bomba") { show("bad", "Not a Bomba sticker QR. Point at the QR on the Bomba sticker."); beep("bad"); return; }
+  live.sending = true; show("dup", "Saving…");
+  const r = await call("scan", { code: text });
+  live.sending = false;
+  const say = r.say || (r.ok ? "Saved" : "Not saved — " + (r.error || "unknown error"));
+  const kind = !r.ok ? "bad" : /^Already scanned/.test(say) ? "dup" : "ok";
+  show(kind, say); beep(kind); logLine(kind, say);
+  if (!r.ok && /PIN/.test(r.error || "")) { stopLive(); }
+}
+</script>
+</body>
+</html>
