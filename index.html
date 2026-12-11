@@ -17,13 +17,18 @@
   .card { background:#fff; border-radius:12px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
   label { display:block; font-weight:600; margin-bottom:6px; }
   input { width:100%; font-size:20px; padding:10px; border:1px solid #ccc; border-radius:8px; letter-spacing:4px; }
+  input.job { letter-spacing:1px; text-transform:uppercase; }
   button { width:100%; font-size:18px; font-weight:600; padding:14px; border:0; border-radius:10px; background:#c62828; color:#fff; margin-top:10px; }
   button.grey { background:#555; }
+  button.blue { background:#1f5fa8; }
   .hide { display:none; }
   .who { color:var(--mute); font-size:14px; }
+  .proj { font-size:17px; margin:8px 0 0; }
+  .proj b { font-size:19px; }
   #vbox { position:relative; border-radius:12px; overflow:hidden; background:#000; border:6px solid transparent; }
   #vbox.ok { border-color:var(--ok); } #vbox.dup { border-color:var(--dup); } #vbox.bad { border-color:var(--bad); }
   video { width:100%; display:block; }
+  #modeTag { position:absolute; top:8px; left:8px; background:rgba(0,0,0,.6); color:#fff; font-size:14px; font-weight:700; padding:4px 10px; border-radius:6px; }
   #msg { font-size:17px; font-weight:600; min-height:2.8em; margin:10px 0 0; }
   #log { list-style:none; padding:0; margin:0; font-size:14px; }
   #log li { padding:8px 0; border-bottom:1px solid #eee; }
@@ -36,11 +41,14 @@
   #retakes { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
   #retakes figure { margin:0; width:96px; font-size:12px; color:var(--bad); text-align:center; }
   #retakes img { width:96px; height:72px; object-fit:cover; border-radius:6px; border:2px solid var(--bad); display:block; }
+  #failBox { background:#fdecea; border:2px solid var(--bad); border-radius:10px; padding:10px; margin:10px 0; color:var(--bad); }
+  #failBox ul { margin:6px 0 0; padding-left:18px; font-size:14px; }
+  #hint { color:var(--bad); font-weight:600; }
 </style>
 </head>
 <body>
 <main>
-  <h1>KFE Scan <span class="small">(test page)</span></h1>
+  <h1>KFE Scan <span class="small">(test page v4)</span></h1>
 
   <section id="pinCard" class="card">
     <label for="pin">Your PIN</label>
@@ -51,11 +59,28 @@
 
   <section id="scanCard" class="card hide">
     <div class="who">Scanning as <b id="initials"></b> · <a href="#" id="changePin">change PIN</a> · <a href="#" id="freshBtn">start fresh</a></div>
-    <button id="snapStart">Snap photos</button>
-    <button id="scanBtn" class="grey">Auto scan</button>
+    <p class="proj">Project: <b id="projName">none yet</b> · <a href="#" id="newProj">new project</a></p>
+
+    <div id="projBox" class="hide" style="margin-top:8px">
+      <label for="projIn">Project name or Job No</label>
+      <input id="projIn" class="job" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. HIKMAH DEC26">
+      <p class="small">Up to 16 letters or numbers. Every scan goes under this project until you start a new one.</p>
+      <button id="projSet" class="blue">Use this project</button>
+    </div>
+
+    <div id="failBox" class="hide">
+      <b>Not saved — scan these again</b>
+      <ul id="failList"></ul>
+      <a href="#" id="failClear">Clear this list</a>
+    </div>
+
+    <button id="scanBtn">Scan QR</button>
+    <button id="snapStart" class="grey">Snap photos (many stickers)</button>
     <div id="live" class="hide" style="margin-top:10px">
-      <div id="vbox"><video id="video" playsinline muted></video><div id="flashOv"></div></div>
+      <div id="vbox"><video id="video" playsinline muted></video><div id="flashOv"></div><div id="modeTag">QR</div></div>
       <button id="snapBtn" class="snap hide">SNAP</button>
+      <button id="photoBtn" class="blue">Can't read? Take a photo</button>
+      <button id="qrBtn" class="grey hide">Back to QR scan</button>
       <button id="endBtn" class="grey">End</button>
     </div>
     <p id="stats" class="small"></p>
@@ -64,17 +89,26 @@
       <div id="retakes"></div>
     </div>
     <p id="msg"></p>
+    <p id="hint"></p>
     <p id="waiting" class="small"></p>
     <ul id="log"></ul>
   </section>
 
-  <p class="small">Each scan saves to the KFE TEST scan sheet with your initials. Nothing saves without a PIN.</p>
+  <p class="small">Each scan saves to the KFE TEST scan sheet with your initials and project. Nothing saves without a PIN.</p>
 </main>
 
 <script type="module">
 const EXEC = "https://script.google.com/macros/s/AKfycbxBib9hwaE9vxo2I4Tw6-VeY3kgAV4iao7qzT7mYUxCfO6DS9QO6ydwMFOmjCrSDbog/exec";
 const ZX_URL = "https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.8/dist/es/reader/index.js";
 const $ = (id) => document.getElementById(id);
+
+/* ---- v4 settings (Narmit, 11 Dec: 2 failed QR reads -> photo, then back to QR) ---- */
+const FAILS_TO_PHOTO = 2;      // failed QR reads before the page switches to photo
+const FAIL_GAP_MS = 1500;      // one failure per 1.5 s (the camera sees ~8 frames a second)
+const FAIL_RESET_MS = 8000;    // failures further apart than this start the count again
+const HINT_MS = 8000;          // no read for this long: show the "take a photo" hint
+const QUIET_AFTER_PHOTO_MS = 6000;   // after a photo, time to move to the next unit before failures count again
+const PHOTO_EDGE = 1600, PHOTO_Q = 0.8;   // same photo size as the Google page
 
 /* ---- talk to the scan app (same PIN check as every other route) ---- */
 async function call(fn, arg) {
@@ -99,6 +133,7 @@ async function startWithPin(pin) {
     $("initials").textContent = r.data.initials || "?";
     $("pinCard").classList.add("hide"); $("scanCard").classList.remove("hide");
     $("pinMsg").textContent = "";
+    showProject();
   } else {
     localStorage.removeItem("kfePin");
     $("pinMsg").textContent = r.error || "That didn't work.";
@@ -113,9 +148,34 @@ $("changePin").addEventListener("click", (e) => {
   e.preventDefault(); stopLive(); localStorage.removeItem("kfePin");
   $("scanCard").classList.add("hide"); $("pinCard").classList.remove("hide"); $("pin").value = "";
 });
+
+/* ---- v4: project (saved as Job No on the Scans tab) ---- */
+const JKEY = "kfeJob";
+const project = () => localStorage.getItem(JKEY) || "";
+function cleanJob(s) { return String(s || "").toUpperCase().replace(/[^A-Z0-9 \-]/g, "").replace(/\s+/g, " ").trim().slice(0, 16); }
+function showProject() {
+  const p = project();
+  $("projName").textContent = p || "none yet";
+  $("projBox").classList.toggle("hide", !!p);
+  if (!p) $("projIn").value = "";
+}
+$("newProj").addEventListener("click", (e) => {
+  e.preventDefault();
+  if (live.on) stopLive();
+  $("projIn").value = ""; $("projBox").classList.remove("hide"); $("projIn").focus();
+});
+$("projSet").addEventListener("click", () => {
+  const p = cleanJob($("projIn").value);
+  if (!p) { $("msg").textContent = "Type a project name first."; return; }
+  if (p !== project()) { $("log").innerHTML = ""; }
+  localStorage.setItem(JKEY, p); showProject();
+  $("msg").textContent = "Project " + p + ". Tap Scan QR to start.";
+});
+
 if (localStorage.getItem("kfePin")) {
   $("initials").textContent = localStorage.getItem("kfeInitials") || "?";
   $("pinCard").classList.add("hide"); $("scanCard").classList.remove("hide");
+  showProject();
 }
 
 /* ---- QR reader (zxing-cpp in WebAssembly, same library as the Google page) ---- */
@@ -135,15 +195,22 @@ function codeKind(t) {
 
 /* ---- sound and colour ---- */
 let actx = null;
+function audioOn() {
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}   // iPhone: sound even on silent (iOS 17+)
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume && actx.resume(); } catch (e) {}
+}
 function beep(kind) {
   try {
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-    const plan = kind === "snap" ? [[2200, 0, .03]] : kind === "ok" ? [[1400, 0, .09]] : kind === "dup" ? [[700, 0, .08], [700, .14, .08]] : [[300, 0, .25]];
+    // buzz = save failed: three loud low pulses (v4)
+    const plan = kind === "snap" ? [[2200, 0, .03]] : kind === "ok" ? [[1400, 0, .09]] : kind === "dup" ? [[1047, 0, .18], [784, .22, .32]]
+      : kind === "buzz" ? [[180, 0, .28], [180, .4, .28], [180, .8, .28]] : [[300, 0, .25]];
     for (const b of plan) {
       const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = b[0]; o.connect(g); g.connect(actx.destination);
-      g.gain.value = .25; o.start(actx.currentTime + b[1]); o.stop(actx.currentTime + b[1] + b[2]);
+      if (kind === "buzz") o.type = "sawtooth"; else if (kind === "dup") o.type = "triangle";   // v4: rescan = ding-dong chime
+      g.gain.value = kind === "buzz" ? .6 : kind === "dup" ? .45 : .25; o.start(actx.currentTime + b[1]); o.stop(actx.currentTime + b[1] + b[2]);
     }
-    if (navigator.vibrate) navigator.vibrate(kind === "snap" ? 30 : kind === "ok" ? 80 : 300);
+    if (navigator.vibrate) navigator.vibrate(kind === "snap" ? 30 : kind === "ok" ? 80 : kind === "buzz" ? [300, 120, 300, 120, 300] : kind === "dup" ? [90, 70, 90] : 300);
   } catch (e) {}
 }
 let flashT = 0;
@@ -152,28 +219,47 @@ function show(kind, text) {
   $("msg").textContent = text; clearTimeout(flashT);
   flashT = setTimeout(() => v.classList.remove("ok", "dup", "bad"), 1500);
 }
-function logLine(kind, text, serial) {
-  let li = serial ? $("log").querySelector('li[data-serial="' + serial + '"][data-sending]') : null;
+function logLine(kind, text, key) {
+  let li = key ? $("log").querySelector('li[data-key="' + key + '"][data-sending]') : null;
   if (li) { delete li.dataset.sending; } else { li = document.createElement("li"); $("log").prepend(li); }
-  if (serial && / · sending…$/.test(text)) li.dataset.sending = "1";
-  if (serial) li.dataset.serial = serial;
+  if (key && kind === "wait") li.dataset.sending = "1";
+  if (key) li.dataset.key = key;
   li.className = kind;
-  const t = new Date(), hm = ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2);
-  li.textContent = hm + "  " + text;
+  li.textContent = hm(Date.now()) + "  " + text;
 }
+function hm(ms) { const t = new Date(ms); return ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2); }
+
+/* ---- v4: scans that failed to save stay listed until cleared ---- */
+const FKEY = "kfeFails";
+const loadF = () => { try { return JSON.parse(localStorage.getItem(FKEY) || "[]"); } catch (e) { return []; } };
+function showFails() {
+  const f = loadF(); $("failBox").classList.toggle("hide", !f.length);
+  $("failList").innerHTML = "";
+  for (const x of f) { const li = document.createElement("li"); li.textContent = hm(x.at) + " " + x.what + " — " + x.why; $("failList").appendChild(li); }
+}
+function addFail(what, why) {
+  const f = loadF().filter((x) => x.what !== what); f.push({ at: Date.now(), what, why: String(why).slice(0, 120) });
+  try { localStorage.setItem(FKEY, JSON.stringify(f.slice(-30))); } catch (e) {}
+  showFails();
+}
+$("failClear").addEventListener("click", (e) => { e.preventDefault(); localStorage.removeItem(FKEY); showFails(); });
 
 /* ---- live camera ---- */
-const live = { on: false, stream: null, busy: false, seen: {}, canvas: null };
+const live = { on: false, stream: null, busy: false, seen: {}, canvas: null, mode: "auto", autoReturn: false,
+  fails: 0, lastFail: 0, lastRead: 0, gen: 0, wrongAt: 0, quietUntil: 0 };
 function begin(mode) {
+  if (!project()) { $("projBox").classList.remove("hide"); $("msg").textContent = "Set the project first."; $("projIn").focus(); return; }
   if (live.on) stopLive();
-  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume && actx.resume(); } catch (e) {}
+  audioOn();
   call("checkPin");            // wakes Google's script up so the first save is quicker
-  live.mode = mode;
+  live.mode = mode; live.autoReturn = false;
   startLive();
 }
 $("scanBtn").addEventListener("click", () => begin("auto"));
 $("snapStart").addEventListener("click", () => begin("snap"));
 $("endBtn").addEventListener("click", () => stopLive());
+$("photoBtn").addEventListener("click", () => toPhoto("Take a photo of the whole sticker and tap SNAP."));
+$("qrBtn").addEventListener("click", () => { live.autoReturn = false; setMode("auto"); });
 $("freshBtn").addEventListener("click", (e) => {
   e.preventDefault();
   if (!confirm("Forget what this phone scanned today, so the same stickers can be scanned again? Scans already sent stay on the sheet.")) return;
@@ -191,25 +277,46 @@ async function startLive() {
   }
   live.on = true; $("video").srcObject = live.stream; await $("video").play().catch(() => {});
   $("live").classList.remove("hide"); $("snapStart").classList.add("hide"); $("scanBtn").classList.add("hide");
-  $("snapBtn").classList.toggle("hide", live.mode !== "snap");
-  if (live.mode === "snap") {
-    $("msg").textContent = "Point at the QR on each sticker and tap SNAP. Keep going; the phone reads them in the background. Tap End when done.";
+  setMode(live.mode);
+}
+/** Show the right buttons for QR mode or photo mode. The camera keeps running. */
+function setMode(mode) {
+  live.mode = mode;
+  $("snapBtn").classList.toggle("hide", mode !== "snap");
+  $("photoBtn").classList.toggle("hide", mode !== "auto");
+  $("qrBtn").classList.toggle("hide", !(mode === "snap" && live.autoReturn));
+  live.gen++;
+  $("modeTag").textContent = mode === "auto" ? "QR" : (live.autoReturn ? "PHOTO (1 sticker)" : "PHOTO");
+  $("hint").textContent = "";
+  if (mode === "snap") {
+    $("msg").textContent = live.autoReturn ? "QR can't be read. Take a photo of the whole sticker and tap SNAP."
+      : "Point at the QR on each sticker and tap SNAP. Keep going; the phone reads them in the background. Tap End when done.";
   } else {
+    live.fails = 0; live.lastFail = 0; live.lastRead = Date.now();
     $("msg").textContent = "Point at the QR on the Bomba sticker. Hold still, about a hand's length away.";
-    setTimeout(tick, 400);
+    const g = live.gen; setTimeout(() => tick(g), 400);
   }
+}
+/** v4: QR failed (or "Can't read?" tapped): switch to photo for one sticker, then back to QR. */
+function toPhoto(why) {
+  if (!live.on || live.mode !== "auto") return;
+  live.autoReturn = true; setMode("snap");
+  $("msg").textContent = why;
 }
 function stopLive() {
   live.on = false;
   if (live.stream) live.stream.getTracks().forEach((t) => t.stop());
-  live.stream = null; $("live").classList.add("hide"); $("snapStart").classList.remove("hide"); $("scanBtn").classList.remove("hide");
+  live.stream = null; live.autoReturn = false;
+  $("live").classList.add("hide"); $("snapStart").classList.remove("hide"); $("scanBtn").classList.remove("hide");
+  $("hint").textContent = "";
   if (snap.total) $("msg").textContent = "Session ended. " + statsText();
 }
 let flip = 0;
-async function tick() {
-  if (!live.on || live.mode !== "auto") return;
+async function tick(gen) {
+  if (gen === undefined) gen = live.gen;
+  if (!live.on || live.mode !== "auto" || gen !== live.gen) return;
   const v = $("video");
-  if (live.busy || !v.videoWidth) { setTimeout(tick, 150); return; }
+  if (live.busy || !v.videoWidth) { setTimeout(() => tick(gen), 150); return; }
   live.busy = true;
   try {
     const zx = await loadZx();
@@ -218,57 +325,96 @@ async function tick() {
     const w = v.videoWidth, h = v.videoHeight, cx = Math.round(w * .1), cy = Math.round(h * .1);
     c.width = w - 2 * cx; c.height = h - 2 * cy;
     const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(v, cx, cy, c.width, c.height, 0, 0, c.width, c.height);
-    const rs = await zx.readBarcodes(g.getImageData(0, 0, c.width, c.height), Object.assign({ binarizer: (flip++ % 2) ? "GlobalHistogram" : "LocalAverage" }, OPTS));
-    const hit = (rs || []).filter((r) => r.isValid && r.text).sort((a, b) => (codeKind(b.text) === "bomba") - (codeKind(a.text) === "bomba"))[0];
+    // v4: returnErrors also reports a QR the camera can see but cannot decode (damaged, smudged)
+    const rs = await zx.readBarcodes(g.getImageData(0, 0, c.width, c.height),
+      Object.assign({ binarizer: (flip++ % 2) ? "GlobalHistogram" : "LocalAverage", returnErrors: true }, OPTS));
     live.busy = false;
-    if (hit) await onCode(hit.text);
-    setTimeout(tick, hit ? 700 : 120);
-  } catch (e) { live.busy = false; setTimeout(tick, 400); }
+    if (!live.on || live.mode !== "auto" || gen !== live.gen) return;
+    const valid = (rs || []).filter((r) => r.isValid && r.text);
+    const bomba = valid.filter((r) => codeKind(r.text) === "bomba")[0];
+    if (bomba) { live.lastRead = Date.now(); live.fails = 0; live.quietUntil = 0; $("hint").textContent = ""; await onCode(bomba.text); setTimeout(() => tick(gen), 700); return; }
+    if (valid.length) {          // another code (e.g. the maker's barcode): say so, but it is not a failed QR
+      if (Date.now() - live.wrongAt > 5000) { live.wrongAt = Date.now(); show("bad", "That code is not a Bomba sticker QR. Point at the QR on the Bomba sticker."); beep("bad"); }
+    } else if ((rs || []).some((r) => !r.isValid && /QR/i.test(r.format || ""))) failure("QR seen but it can't be read (damaged or dirty).");
+    else if (Date.now() - live.lastRead > HINT_MS) $("hint").textContent = "Can't read it? Tap \"Can't read? Take a photo\".";
+    setTimeout(() => tick(gen), 120);
+  } catch (e) { live.busy = false; setTimeout(() => tick(gen), 400); }
+}
+/** v4: one failed QR read. The second in a row switches to photo. */
+function failure(why) {
+  const now = Date.now();
+  if (now < live.quietUntil) return;           // just took a photo of this one: let them move on
+  if (now - live.lastFail < FAIL_GAP_MS) return;
+  if (now - live.lastFail > FAIL_RESET_MS) live.fails = 0;
+  live.lastFail = now; live.fails++;
+  if (live.fails >= FAILS_TO_PHOTO) {
+    beep("buzz"); show("bad", why + " Switching to photo.");
+    live.fails = 0; toPhoto(why + " Take a photo of the whole sticker and tap SNAP.");
+  } else {
+    beep("bad"); show("bad", why + " Hold steady (" + live.fails + " of " + FAILS_TO_PHOTO + ").");
+  }
 }
 function serialOf(text) { return String(text).split(";")[0].trim().toUpperCase(); }
 
-/* ---- v2: beep at once, save in the background ----
-   Each code goes into a queue kept on the phone (it survives a reload or no signal),
-   and one sender sends them to Google one at a time while you scan the next. */
+/* ---- queue: beep at once, save in the background ----
+   Each scan goes into a queue kept on the phone (it survives a reload or no signal),
+   and one sender sends them to Google one at a time while you scan the next.
+   v4: a queue item is a code (QR text) or a photo (sent to the office reader when its QR could not be read). */
 const QKEY = "kfeQueue", SKEY = "kfeSeen";
-const loadQ = () => { try { return JSON.parse(localStorage.getItem(QKEY) || "[]"); } catch (e) { return []; } };
-const saveQ = (q) => localStorage.setItem(QKEY, JSON.stringify(q));
+let Q = (() => { try { return JSON.parse(localStorage.getItem(QKEY) || "[]"); } catch (e) { return []; } })();
+let storeFull = false;
+function saveQ() {
+  try { localStorage.setItem(QKEY, JSON.stringify(Q)); storeFull = false; }
+  catch (e) {   // a photo did not fit in the phone's page storage: keep it in memory and say so
+    storeFull = true;
+    try { localStorage.setItem(QKEY, JSON.stringify(Q.filter((x) => x.kind !== "photo"))); } catch (e2) {}
+  }
+}
 function seenToday() {
   let s = {}; try { s = JSON.parse(localStorage.getItem(SKEY) || "{}"); } catch (e) {}
   const cut = Date.now() - 12 * 3600e3; for (const k in s) if (s[k] < cut) delete s[k];
   return s;
 }
 function markSeen(serial) { const s = seenToday(); s[serial] = Date.now(); localStorage.setItem(SKEY, JSON.stringify(s)); }
+function unSeen(serial) { if (!serial) return; const s = seenToday(); delete s[serial]; localStorage.setItem(SKEY, JSON.stringify(s)); }
 function showWaiting() {
-  const n = loadQ().length;
-  $("waiting").textContent = n ? n + " waiting to send" + (navigator.onLine === false ? " (no signal; they send when it's back)" : "…") : "All scans sent.";
+  const n = Q.length;
+  $("waiting").textContent = n ? n + " waiting to send" + (navigator.onLine === false ? " (no signal; they send when it's back)" : "…")
+    + (storeFull ? " Keep this page open until the photos send." : "") : "All scans sent.";
 }
 
 async function onCode(text) {
   const now = Date.now();
   if (live.seen[text] && now - live.seen[text] < 5000) return;     // same code still in view
   live.seen[text] = now;
-  if (codeKind(text) !== "bomba") { show("bad", "Not a Bomba sticker QR. Point at the QR on the Bomba sticker."); beep("bad"); return; }
   if (addCode(text) === "ok") { show("ok", "✓ " + serialOf(text) + ". Next one."); beep("ok"); }
 }
 /** Queue one Bomba code for sending. Returns "ok" or "dup". */
 function addCode(text) {
   const now = Date.now(), serial = serialOf(text), prev = seenToday()[serial];
   if (prev) {
-    const t = new Date(prev), hm = ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2);
-    show("dup", serial + " already scanned at " + hm + ". Not added again."); beep("dup");
-    logLine("dup", serial + " · already scanned at " + hm + ", not added again");
+    show("dup", serial + " already scanned at " + hm(prev) + ". Not added again."); beep("dup");
+    logLine("dup", serial + " · already scanned at " + hm(prev) + ", not added again");
     return "dup";
   }
   markSeen(serial);
-  const q = loadQ(); q.push({ id: now + "-" + Math.random().toString(36).slice(2, 7), code: text, serial, at: now }); saveQ(q);
-  logLine("wait", serial + " · sending…", serial);
+  const id = now + "-" + Math.random().toString(36).slice(2, 7);
+  Q.push({ id, kind: "code", code: text, serial, job: project(), at: now }); saveQ();
+  logLine("wait", serial + " · sending…", id);
   showWaiting(); pump();
   return "ok";
 }
+/** v4: queue a photo whose QR could not be read. Google's office reader reads the printed text instead. */
+function addPhoto(b64) {
+  const now = Date.now(), id = "ph-" + now + "-" + Math.random().toString(36).slice(2, 7);
+  Q.push({ id, kind: "photo", b64, job: project(), at: now }); saveQ();
+  logLine("wait", "Photo " + hm(now) + " · sending to the office reader…", id);
+  showWaiting(); pump();
+}
 
-/* ---- v3: snap mode. Each SNAP keeps one frame on the phone; a reader works through them one at a time.
-   Read ones are deleted at once (only the code is sent). Unread ones stay on the phone in "Retake these". */
+/* ---- snap mode. Each SNAP keeps one frame on the phone; a reader works through them one at a time.
+   Many-sticker mode (Snap photos button): read ones are sent as codes, unread ones stay in "Retake these".
+   v4 one-sticker mode (after 2 failed QR reads): read -> code; not read -> photo to the office reader; then back to QR. */
 const snap = { total: 0, read: 0, retake: 0, todo: [], busy: false };
 function statsText() {
   return "Snapped " + snap.total + " · read " + snap.read + " · to retake " + snap.retake + (snap.todo.length ? " · reading " + snap.todo.length : "");
@@ -279,12 +425,40 @@ $("snapBtn").addEventListener("pointerdown", (e) => {
   const v = $("video"); if (!live.on || !v.videoWidth) return;
   const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
   c.getContext("2d").drawImage(v, 0, 0);
-  const at = Date.now();
-  c.toBlob((blob) => { if (blob) { snap.todo.push({ blob, at }); showStats(); readSnaps(); } }, "image/jpeg", 0.85);
-  snap.total++; showStats();
+  const at = Date.now(), one = live.autoReturn;
   $("flashOv").classList.add("on"); setTimeout(() => $("flashOv").classList.remove("on"), 60);
   beep("snap");
+  if (one) {
+    // one sticker: hand it over, then straight back to QR scanning
+    live.autoReturn = false; live.quietUntil = Date.now() + QUIET_AFTER_PHOTO_MS; setMode("auto");
+    readOne(c, at);
+    return;
+  }
+  c.toBlob((blob) => { if (blob) { snap.todo.push({ blob, at }); showStats(); readSnaps(); } }, "image/jpeg", 0.85);
+  snap.total++; showStats();
 });
+async function readCanvas(c) {
+  const zx = await loadZx(); if (!zx) return null;
+  const img = c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, c.width, c.height);
+  for (const bin of ["LocalAverage", "GlobalHistogram"]) {
+    const rs = await zx.readBarcodes(img, Object.assign({ binarizer: bin }, OPTS));
+    const hit = (rs || []).filter((r) => r.isValid && r.text && codeKind(r.text) === "bomba")[0];
+    if (hit) return hit.text;
+  }
+  return null;
+}
+async function readOne(c, at) {
+  let text = null;
+  try { text = await readCanvas(c); } catch (e) {}
+  if (text) { addCode(text); show("ok", "✓ Photo read: " + serialOf(text) + ". Back to QR scan."); beep("ok"); return; }
+  // shrink to the Google page's photo size and send it
+  const k = Math.min(1, PHOTO_EDGE / Math.max(c.width, c.height)), s = document.createElement("canvas");
+  s.width = Math.round(c.width * k); s.height = Math.round(c.height * k);
+  s.getContext("2d").drawImage(c, 0, 0, s.width, s.height);
+  const b64 = s.toDataURL("image/jpeg", PHOTO_Q).split(",")[1];
+  addPhoto(b64);
+  show("dup", "Photo sent to the office reader. Back to QR scan.");
+}
 async function readSnaps() {
   if (snap.busy) return;
   snap.busy = true;
@@ -293,18 +467,10 @@ async function readSnaps() {
       const item = snap.todo.shift(); showStats();
       let text = null;
       try {
-        const zx = await loadZx();
-        if (zx) {
-          const bmp = await createImageBitmap(item.blob);
-          const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
-          const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(bmp, 0, 0); if (bmp.close) bmp.close();
-          const img = g.getImageData(0, 0, c.width, c.height);
-          for (const bin of ["LocalAverage", "GlobalHistogram"]) {
-            const rs = await zx.readBarcodes(img, Object.assign({ binarizer: bin }, OPTS));
-            const hit = (rs || []).filter((r) => r.isValid && r.text && codeKind(r.text) === "bomba")[0];
-            if (hit) { text = hit.text; break; }
-          }
-        }
+        const bmp = await createImageBitmap(item.blob);
+        const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+        c.getContext("2d", { willReadFrequently: true }).drawImage(bmp, 0, 0); if (bmp.close) bmp.close();
+        text = await readCanvas(c);
       } catch (e) {}
       if (text) { snap.read++; addCode(text); item.blob = null; }      // photo dropped: only the code goes to the sheet
       else { snap.retake++; addRetake(item); beep("bad"); show("bad", "That one didn't read. It's in Retake these."); }
@@ -322,21 +488,39 @@ function addRetake(item) {
   $("retakes").appendChild(f); $("retakeBox").classList.remove("hide");
 }
 
+/* ---- sender ---- */
+function photoSay(d) {
+  if (!d) return "Saved (photo)";
+  if (d.duplicate) return "Already scanned " + (d.dupAt || "") + " · " + d.serial + " — not added twice";
+  const site = d.company && !/^SITE NOT KNOWN/.test(d.company) ? d.company : "site not known";
+  const why = String(d.whyCheck || "").split(" | ")[0].replace(/^⚠\s*|^⛔\s*/, "");
+  return (d.status || "Saved") + " · " + (d.serial || "serial not read") + " · " + site + " · photo" + (why ? " · " + why.slice(0, 90) : "");
+}
 let pumping = false, retryT = 0;
 async function pump() {
   if (pumping) return;
   pumping = true; clearTimeout(retryT);
   try {
-    while (true) {
-      const q = loadQ(); if (!q.length) break;
-      const item = q[0];
-      const r = await call("scan", { code: item.code });
+    while (Q.length) {
+      const item = Q[0];
+      const r = item.kind === "photo"
+        ? await call("saveAndRead", { id: item.id, b64: item.b64, source: "photo", mode: "returning", kind: "sticker", jobNo: item.job })
+        : await call("scan", { code: item.code, job: item.job });
       if (!r.ok && /No signal|Odd answer/.test(r.error || "")) { retryT = setTimeout(pump, 10000); break; }   // keep it; try again in 10 s
-      saveQ(loadQ().filter((x) => x.id !== item.id));
-      const say = r.say || (r.ok ? "Saved" : "Not saved — " + (r.error || "unknown error"));
+      Q = Q.filter((x) => x.id !== item.id); saveQ();
+      const what = item.kind === "photo" ? "Photo " + hm(item.at) : item.serial;
+      const say = r.ok ? (item.kind === "photo" ? photoSay(r.data) : (r.say || "Saved")) : "Not saved — " + (r.error || "unknown error");
       const kind = !r.ok ? "bad" : /^(Already scanned|HOLD)/.test(say) ? "dup" : "ok";
-      logLine(kind, say, item.serial);
-      if (!r.ok) beep("bad");
+      logLine(kind, (item.kind === "photo" ? "Photo · " : "") + say, item.id);
+      if (r.ok && item.serial && loadF().some((x) => x.what === item.serial)) {
+        try { localStorage.setItem(FKEY, JSON.stringify(loadF().filter((x) => x.what !== item.serial))); } catch (e) {} showFails();
+      }
+      if (r.ok && /^Already scanned/.test(say)) { beep("dup"); show("dup", "Already scanned: " + what + ". Not added again."); }
+      if (!r.ok) {
+        // v4: loud buzz, keep it on the "scan these again" list, and let the same sticker be scanned again
+        beep("buzz"); show("bad", "NOT SAVED: " + what + ". Scan it again.");
+        addFail(what, r.error || "unknown error"); unSeen(item.serial);
+      }
       if (!r.ok && /PIN/.test(r.error || "")) { stopLive(); $("msg").textContent = say; break; }
       showWaiting();
     }
@@ -344,6 +528,7 @@ async function pump() {
 }
 window.addEventListener("online", pump);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pump(); });
+showFails();
 if (localStorage.getItem("kfePin")) { showWaiting(); pump(); }
 </script>
 </body>
