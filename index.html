@@ -50,7 +50,7 @@
   </section>
 
   <section id="scanCard" class="card hide">
-    <div class="who">Scanning as <b id="initials"></b> · <a href="#" id="changePin">change PIN</a></div>
+    <div class="who">Scanning as <b id="initials"></b> · <a href="#" id="changePin">change PIN</a> · <a href="#" id="freshBtn">start fresh</a></div>
     <button id="snapStart">Snap photos</button>
     <button id="scanBtn" class="grey">Auto scan</button>
     <div id="live" class="hide" style="margin-top:10px">
@@ -174,6 +174,12 @@ function begin(mode) {
 $("scanBtn").addEventListener("click", () => begin("auto"));
 $("snapStart").addEventListener("click", () => begin("snap"));
 $("endBtn").addEventListener("click", () => stopLive());
+$("freshBtn").addEventListener("click", (e) => {
+  e.preventDefault();
+  if (!confirm("Forget what this phone scanned today, so the same stickers can be scanned again? Scans already sent stay on the sheet.")) return;
+  localStorage.removeItem(SKEY); live.seen = {};
+  $("log").innerHTML = ""; $("msg").textContent = "This phone has forgotten today's scans. You can scan them again."; showWaiting();
+});
 async function startLive() {
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { $("msg").textContent = "This browser has no camera access."; return; }
   loadZx();
