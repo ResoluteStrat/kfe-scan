@@ -44,11 +44,19 @@
   #failBox { background:#fdecea; border:2px solid var(--bad); border-radius:10px; padding:10px; margin:10px 0; color:var(--bad); }
   #failBox ul { margin:6px 0 0; padding-left:18px; font-size:14px; }
   #hint { color:var(--bad); font-weight:600; }
+  .seg2 { display:flex; gap:8px; margin-top:10px; }
+  .seg2 button { margin-top:0; background:#ddd; color:#222; font-size:16px; padding:12px; }
+  .seg2 button.on { background:#1f5fa8; color:#fff; }
+  .f { margin-top:8px; }
+  .f label { font-size:14px; margin-bottom:2px; }
+  .f input, .f select { font-size:17px; letter-spacing:0; padding:9px; width:100%; border:1px solid #ccc; border-radius:8px; text-transform:uppercase; }
+  .row2 { display:flex; gap:8px; } .row2 > div { flex:1; }
+  .sitesum { background:#eef4fb; border-radius:8px; padding:8px 10px; font-size:14px; margin-top:8px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>KFE Scan <span class="small">(test page v4.2)</span></h1>
+  <h1>KFE Scan <span class="small">(test page v5)</span></h1>
 
   <section id="pinCard" class="card">
     <label for="pin">Your PIN</label>
@@ -66,6 +74,33 @@
       <input id="projIn" class="job" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. HIKMAH DEC26">
       <p class="small">Up to 16 letters or numbers. Every scan goes under this project until you start a new one.</p>
       <button id="projSet" class="blue">Use this project</button>
+    </div>
+
+    <div class="seg2"><button id="modeRenew" class="on">Renewal (Bomba sticker)</button><button id="modeNew">New extinguisher</button></div>
+
+    <div id="newBox" class="hide">
+      <div id="siteForm">
+        <p class="small" style="margin:10px 0 0">Site address, once per project (goes to eFeis as the location). * = needed.</p>
+        <div class="f"><label>* Client / site name</label><input id="sName" maxlength="80"></div>
+        <div class="f"><label>Nama bangunan (building)</label><input id="sBuilding" maxlength="80"></div>
+        <div class="f"><label>Lot No. / Unit</label><input id="sLot" maxlength="30"></div>
+        <div class="f"><label>* Jalan / Lorong (street)</label><input id="sStreet" maxlength="120"></div>
+        <div class="row2"><div class="f"><label>* Poskod</label><input id="sPost" inputmode="numeric" maxlength="5"></div>
+          <div class="f"><label>* Bandar (town)</label><input id="sTown" maxlength="40" placeholder="KUCHING"></div></div>
+        <div class="row2"><div class="f"><label>Negeri</label><input id="sState" maxlength="30" value="SARAWAK"></div>
+          <div class="f"><label>Sektor</label><select id="sSector"><option>SWASTA</option><option>KERAJAAN</option></select></div></div>
+        <button id="siteSave" class="blue">Save site</button>
+      </div>
+      <div id="siteSum" class="sitesum hide"><b id="siteLine"></b> · <a href="#" id="siteEdit">edit site</a></div>
+      <div id="unitForm" class="hide">
+        <div class="f"><label>Size</label><select id="uType"></select></div>
+        <div class="f"><label>* Bilik / Tempat (room or place)</label><input id="uBilik" maxlength="80" placeholder="KITCHEN"></div>
+        <div class="row2"><div class="f"><label>Tingkat (level)</label><input id="uTingkat" maxlength="40" placeholder="LEVEL 1"></div>
+          <div class="f"><label>Blok</label><input id="uBlok" maxlength="40" placeholder="BLOCK C"></div></div>
+        <p class="small">Fill in where this unit hangs, then scan the maker's barcode on the cylinder. Level and block stay filled for the next unit.</p>
+        <div class="row2"><div class="f"><label>Or type the serial</label><input id="uSerial" maxlength="20" placeholder="EE082026Y862513"></div>
+          <div style="flex:0 0 38%"><button id="uSave" class="grey" style="margin-top:28px;padding:10px">Save typed</button></div></div>
+      </div>
     </div>
 
     <div id="failBox" class="hide">
@@ -133,7 +168,8 @@ async function startWithPin(pin) {
     $("initials").textContent = r.data.initials || "?";
     $("pinCard").classList.add("hide"); $("scanCard").classList.remove("hide");
     $("pinMsg").textContent = "";
-    showProject();
+    showProject(); showMode();
+    call("getSetup").then((r) => { if (r.ok && r.data && r.data.types && r.data.types.length) fillTypes(r.data.types); });
   } else {
     localStorage.removeItem("kfePin");
     $("pinMsg").textContent = r.error || "That didn't work.";
@@ -168,14 +204,77 @@ $("projSet").addEventListener("click", () => {
   const p = cleanJob($("projIn").value);
   if (!p) { $("msg").textContent = "Type a project name first."; return; }
   if (p !== project()) { $("log").innerHTML = ""; }
-  localStorage.setItem(JKEY, p); showProject();
+  localStorage.setItem(JKEY, p); showProject(); showMode();
   $("msg").textContent = "Project " + p + ". Tap Scan QR to start.";
 });
+
+/* ---- v5: renewal or new-extinguisher mode (Narmit, 11 Dec) ---- */
+let workMode = localStorage.getItem("kfeMode") === "new" ? "new" : "renew";
+const SITE_KEY = () => "kfeSite:" + project();
+const up = (id) => $(id).value.toUpperCase().replace(/\s+/g, " ").trim();
+function loadSite() { try { return JSON.parse(localStorage.getItem(SITE_KEY()) || "null"); } catch (e) { return null; } }
+function showMode() {
+  $("modeRenew").classList.toggle("on", workMode === "renew"); $("modeNew").classList.toggle("on", workMode === "new");
+  $("newBox").classList.toggle("hide", workMode !== "new");
+  $("scanBtn").textContent = workMode === "new" ? "Scan serial (new unit)" : "Scan QR";
+  $("snapStart").classList.toggle("hide", workMode === "new" || live.on);
+  const site = loadSite();
+  $("siteForm").classList.toggle("hide", !!site); $("siteSum").classList.toggle("hide", !site); $("unitForm").classList.toggle("hide", !site);
+  if (site) $("siteLine").textContent = site.name + " · " + [site.lot, site.building, site.street, site.postcode + " " + site.town].filter((x) => String(x).trim()).join(", ");
+}
+function setWork(m) { if (live.on) stopLive(); workMode = m; localStorage.setItem("kfeMode", m); showMode(); }
+$("modeRenew").addEventListener("click", () => setWork("renew"));
+$("modeNew").addEventListener("click", () => setWork("new"));
+$("siteSave").addEventListener("click", () => {
+  if (!project()) { $("projBox").classList.remove("hide"); $("msg").textContent = "Set the project first."; return; }
+  const site = { name: up("sName"), building: up("sBuilding"), lot: up("sLot"), street: up("sStreet"), postcode: up("sPost").replace(/\D/g, ""),
+    town: up("sTown"), state: up("sState") || "SARAWAK", sector: $("sSector").value };
+  if (!site.name || !site.street || site.postcode.length !== 5 || !site.town) { $("msg").textContent = "Site name, street, 5-digit poskod and town are needed."; return; }
+  localStorage.setItem(SITE_KEY(), JSON.stringify(site)); showMode(); $("uBilik").focus();
+  $("msg").textContent = "Site saved for project " + project() + ". Now add the units.";
+});
+$("siteEdit").addEventListener("click", (e) => {
+  e.preventDefault(); const s = loadSite() || {};
+  $("sName").value = s.name || ""; $("sBuilding").value = s.building || ""; $("sLot").value = s.lot || ""; $("sStreet").value = s.street || "";
+  $("sPost").value = s.postcode || ""; $("sTown").value = s.town || ""; $("sState").value = s.state || "SARAWAK"; $("sSector").value = s.sector || "SWASTA";
+  localStorage.removeItem(SITE_KEY()); showMode();
+});
+const TYPES_FALLBACK = ["ABC 9 kg", "ABC 4 kg", "ABC 6 kg", "ABC 1 kg", "CO2 2 kg", "CO2 5 kg", "Foam 9 L", "Other"];
+function fillTypes(list) {
+  const keep = localStorage.getItem("kfeType") || "";
+  $("uType").innerHTML = ""; for (const t of list) { const o = document.createElement("option"); o.textContent = t; $("uType").appendChild(o); }
+  if (keep && list.includes(keep)) $("uType").value = keep;
+}
+fillTypes(TYPES_FALLBACK);
+$("uType").addEventListener("change", () => localStorage.setItem("kfeType", $("uType").value));
+["uTingkat", "uBlok"].forEach((id) => { $(id).value = localStorage.getItem("kfe-" + id) || ""; $(id).addEventListener("change", () => localStorage.setItem("kfe-" + id, $(id).value)); });
+$("uSave").addEventListener("click", () => {
+  const ser = $("uSerial").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!SER.test(ser)) { show("bad", "That is not a full serial (like EE082026Y862513)."); beep("bad"); return; }
+  if (addNew(ser, "typed") === "ok") $("uSerial").value = "";
+});
+/** Queue one new unit. Returns "ok", "dup" or "" (missing details). */
+function addNew(serial, source) {
+  const site = loadSite();
+  if (!site) { show("bad", "Save the site address first."); beep("bad"); return ""; }
+  const place = { bilik: up("uBilik"), tingkat: up("uTingkat"), blok: up("uBlok") };
+  if (!place.bilik) { show("bad", "Type the room or place (Bilik/Tempat) first, then scan."); beep("bad"); $("uBilik").focus(); return ""; }
+  const now = Date.now(), prev = seenToday()[serial];
+  if (prev) { show("dup", serial + " already scanned at " + hm(prev) + ". Not added again."); beep("dup"); return "dup"; }
+  markSeen(serial);
+  const id = "nu-" + now + "-" + Math.random().toString(36).slice(2, 7);
+  Q.push({ id, kind: "new", serial, source, job: project(), company: site.name, client: site, place, type: $("uType").value, at: now }); saveQ();
+  logLine("wait", serial + " · NEW · " + place.bilik + " · sending…", id);
+  show("ok", "✓ " + serial + " · " + place.bilik + ". Change the room for the next unit."); beep("ok");
+  $("uBilik").value = ""; showWaiting(); pump();
+  return "ok";
+}
 
 if (localStorage.getItem("kfePin")) {
   $("initials").textContent = localStorage.getItem("kfeInitials") || "?";
   $("pinCard").classList.add("hide"); $("scanCard").classList.remove("hide");
   showProject();
+  call("getSetup").then((r) => { if (r.ok && r.data && r.data.types && r.data.types.length) fillTypes(r.data.types); });
 }
 
 /* ---- QR reader (zxing-cpp in WebAssembly, same library as the Google page) ---- */
@@ -261,6 +360,7 @@ const live = { on: false, stream: null, busy: false, seen: {}, canvas: null, mod
   fails: 0, lastFail: 0, lastRead: 0, gen: 0, wrongAt: 0, quietUntil: 0 };
 function begin(mode) {
   if (!project()) { $("projBox").classList.remove("hide"); $("msg").textContent = "Set the project first."; $("projIn").focus(); return; }
+  if (workMode === "new" && !loadSite()) { $("msg").textContent = "Save the site address first."; return; }
   if (live.on) stopLive();
   audioOn();
   call("checkPin");            // wakes Google's script up so the first save is quicker
@@ -295,17 +395,18 @@ async function startLive() {
 function setMode(mode) {
   live.mode = mode;
   $("snapBtn").classList.toggle("hide", mode !== "snap");
-  $("photoBtn").classList.toggle("hide", mode !== "auto");
+  $("photoBtn").classList.toggle("hide", mode !== "auto" || workMode === "new");
   $("qrBtn").classList.toggle("hide", !(mode === "snap" && live.autoReturn));
   live.gen++;
-  $("modeTag").textContent = mode === "auto" ? "QR" : (live.autoReturn ? "PHOTO (1 sticker)" : "PHOTO");
+  $("modeTag").textContent = mode === "auto" ? (workMode === "new" ? "NEW UNIT" : "QR") : (live.autoReturn ? "PHOTO (1 sticker)" : "PHOTO");
   $("hint").textContent = "";
   if (mode === "snap") {
     $("msg").textContent = live.autoReturn ? "QR can't be read. Take a photo of the whole sticker and tap SNAP."
       : "Point at the QR on each sticker and tap SNAP. Keep going; the phone reads them in the background. Tap End when done.";
   } else {
     live.fails = 0; live.lastFail = 0; live.lastRead = Date.now();
-    $("msg").textContent = "Point at the QR on the Bomba sticker. Hold still, about a hand's length away.";
+    $("msg").textContent = workMode === "new" ? "Type the room above, then point at the maker's barcode on the cylinder."
+      : "Point at the QR on the Bomba sticker. Hold still, about a hand's length away.";
     const g = live.gen; setTimeout(() => tick(g), 400);
   }
 }
@@ -319,7 +420,7 @@ function stopLive() {
   live.on = false;
   if (live.stream) live.stream.getTracks().forEach((t) => t.stop());
   live.stream = null; live.autoReturn = false;
-  $("live").classList.add("hide"); $("snapStart").classList.remove("hide"); $("scanBtn").classList.remove("hide");
+  $("live").classList.add("hide"); $("snapStart").classList.toggle("hide", workMode === "new"); $("scanBtn").classList.remove("hide");
   $("hint").textContent = "";
   if (snap.total) $("msg").textContent = "Session ended. " + statsText();
 }
@@ -343,6 +444,22 @@ async function tick(gen) {
     live.busy = false;
     if (!live.on || live.mode !== "auto" || gen !== live.gen) return;
     const valid = (rs || []).filter((r) => r.isValid && r.text);
+    if (workMode === "new") {          // v5: new unit = the maker's serial code (no Bomba sticker yet)
+      const lab = valid.filter((r) => codeKind(r.text) === "label")[0];
+      if (lab) {
+        const ser = String(lab.text).toUpperCase().replace(/[^A-Z0-9]/g, "");
+        live.lastRead = Date.now();
+        if (!(live.seen[ser] && Date.now() - live.seen[ser] < 5000)) {
+          // a missing room only blocks this code for 1.5 s, so it saves as soon as the room is typed
+          live.seen[ser] = addNew(ser, "live") ? Date.now() : Date.now() - 3500;
+        }
+        setTimeout(() => tick(gen), 700); return;
+      }
+      if (valid.some((r) => codeKind(r.text) === "bomba") && Date.now() - live.wrongAt > 5000) {
+        live.wrongAt = Date.now(); show("bad", "This unit has a Bomba sticker: it is a renewal. Switch to Renewal."); beep("bad");
+      } else if (Date.now() - live.lastRead > HINT_MS) $("hint").textContent = "No barcode read? Type the serial in the box above.";
+      setTimeout(() => tick(gen), 120); return;
+    }
     const bomba = valid.filter((r) => codeKind(r.text) === "bomba")[0];
     if (bomba) { live.lastRead = Date.now(); live.fails = 0; live.quietUntil = 0; $("hint").textContent = ""; await onCode(bomba.text); setTimeout(() => tick(gen), 700); return; }
     if (valid.length) {          // another code (e.g. the maker's barcode): say so, but it is not a failed QR
@@ -517,11 +634,14 @@ async function pump() {
       const item = Q[0];
       const r = item.kind === "photo"
         ? await call("saveAndRead", { id: item.id, b64: item.b64, source: "photo", mode: "returning", kind: "sticker", jobNo: item.job })
+        : item.kind === "new"
+        ? await call("newUnit", { id: item.id, serial: item.serial, source: item.source, type: item.type, job: item.job, company: item.company, client: item.client, place: item.place })
         : await call("scan", { code: item.code, job: item.job });
       if (!r.ok && /No signal|Odd answer/.test(r.error || "")) { retryT = setTimeout(pump, 10000); break; }   // keep it; try again in 10 s
       Q = Q.filter((x) => x.id !== item.id); saveQ();
       const what = item.kind === "photo" ? "Photo " + hm(item.at) : item.serial;
       const say = r.ok ? (item.kind === "photo" ? photoSay(r.data) : (r.say || "Saved")) : "Not saved — " + (r.error || "unknown error");
+      if (!r.ok && item.kind === "new" && /Unknown request/.test(r.error || "")) r.error = "the Google script has not been updated for new units yet (v0.8)";
       const kind = !r.ok ? "bad" : /^(Already scanned|HOLD)/.test(say) ? "dup" : "ok";
       logLine(kind, (item.kind === "photo" ? "Photo · " : "") + say, item.id);
       if (r.ok && item.serial && loadF().some((x) => x.what === item.serial)) {
@@ -540,7 +660,7 @@ async function pump() {
 }
 window.addEventListener("online", pump);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pump(); });
-showFails();
+showFails(); showMode();
 if (localStorage.getItem("kfePin")) { showWaiting(); pump(); }
 </script>
 </body>
